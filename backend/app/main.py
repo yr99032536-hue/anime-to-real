@@ -42,13 +42,13 @@ def health() -> dict[str, str]:
 async def extract_scenes(
     video: UploadFile = File(...),
     sensitivity: int = Form(28),
-    sample_interval: float = Form(2.0),
+    analysis_mode: str = Form("adaptive"),
 ) -> dict:
     if not video.filename:
         raise HTTPException(status_code=400, detail="영상 파일명이 비어 있습니다.")
 
-    if sample_interval < 0.25 or sample_interval > 10:
-        raise HTTPException(status_code=400, detail="샘플 간격은 0.25~10초 사이여야 합니다.")
+    if analysis_mode not in {"fps24", "adaptive"}:
+        raise HTTPException(status_code=400, detail="분석 모드는 fps24 또는 adaptive여야 합니다.")
 
     if sensitivity < 8 or sensitivity > 48:
         raise HTTPException(status_code=400, detail="감지 민감도는 8~48 사이여야 합니다.")
@@ -69,7 +69,7 @@ async def extract_scenes(
             source_path,
             frames_dir,
             sensitivity=sensitivity,
-            sample_interval=sample_interval,
+            analysis_mode=analysis_mode,
         )
     except ValueError as exc:
         shutil.rmtree(job_dir, ignore_errors=True)

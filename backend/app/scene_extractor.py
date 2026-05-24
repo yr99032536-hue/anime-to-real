@@ -17,12 +17,21 @@ class SceneFrame:
     score: float
 
 
+@dataclass(frozen=True)
+class AnalysisSettings:
+    mode: str
+    sample_interval: float
+    sensitivity: int
+    threshold: float
+    min_gap: float
+
+
 def extract_scene_frames(
     video_path: Path,
     output_dir: Path,
     *,
     sensitivity: int = 28,
-    sample_interval: float = 2.0,
+    analysis_mode: str = "adaptive",
     max_frames: int = 120,
 ) -> dict[str, Any]:
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -40,17 +49,21 @@ def extract_scene_frames(
 
         width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
         height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-        threshold = _sensitivity_to_threshold(sensitivity)
-        min_gap = max(1.0, sample_interval * 1.15)
+        settings = _resolve_analysis_settings(
+            capture,
+            duration=duration,
+            fps=fps,
+            sensitivity=sensitivity,
+            analysis_mode=analysis_mode,
+        )
 
         frames: list[SceneFrame] = []
         previous_signature: np.ndarray | None = None
-        previous_time = 0.0
         last_cut_time = -999.0
-        sample_count = max(1, int(duration / sample_interval) + 1) if duration else 1
+        sample_count = max(1, int(duration / settings.sample_interval) + 1) if duration else 1
 
         for sample_index in range(sample_count):
-            time_seconds = sample_index * sample_interval
+            time_seconds = sample_index * settings.sample_interval
             if duration:
                 time_seconds = min(time_seconds, max(duration - 0.05, 0))
 
@@ -61,9 +74,9 @@ def extract_scene_frames(
             signature = _frame_signature(frame)
             score = _signature_distance(previous_signature, signature)
             is_first = not frames
-            far_enough = time_seconds - last_cut_time >= min_gap
+            far_enough = time_seconds - last_cut_time >= settings.min_gap
 
-            if is_first or (score >= threshold and far_enough):
+            if is_first or (score >= settings.threshold and far_enough):
                 scene = _write_scene_frame(
                     frame,
                     output_dir,
@@ -75,7 +88,6 @@ def extract_scene_frames(
                 last_cut_time = time_seconds
 
             previous_signature = signature
-            previous_time = time_seconds
 
             if len(frames) >= max_frames:
                 break
@@ -94,9 +106,11 @@ def extract_scene_frames(
             "frameCount": frame_count,
             "width": width,
             "height": height,
-            "sampleInterval": sample_interval,
-            "sensitivity": sensitivity,
-            "threshold": threshold,
+            "analysisMode": settings.mode,
+            "sampleInterval": settings.sample_interval,
+            "sensitivity": settings.sensitivity,
+            "threshold": settings.threshold,
+            "minGap": settings.min_gap,
             "scenes": [
                 {
                     "id": frame.id,
@@ -110,6 +124,96 @@ def extract_scene_frames(
         }
     finally:
         capture.release()
+
+
+def _resolve_analysis_settings(
+    capture: cv2.VideoCapture,
+    *,
+    duration: float,
+    fps: float,
+    sensitivity: int,
+    analysis_mode: str,
+) -> AnalysisSettings:
+    if analysis_mode == "fps24":
+        resolved_sensitivity = max(sensitivity, 34)
+        return AnalysisSettings(
+            mode="fps24",
+            sample_interval=0.5,
+            sensitivity=resolved_sensitivity,
+            threshold=_sensitivity_to_threshold(resolved_sensitivity),
+            min_gap=0.75,
+        )
+
+    adaptive_interval, adaptive_sensitivity = _adaptive_parameters(
+        capture,
+        duration=duration,
+        fps=fps,
+        base_sensitivity=sensitivity,
+    )
+    return AnalysisSettings(
+        mode="adaptive",
+        sample_interval=adaptive_interval,
+        sensitivity=adaptive_sensitivity,
+        threshold=_sensitivity_to_threshold(adaptive_sensitivity),
+        min_gap=max(0.65, adaptive_interval * 1.5),
+    )
+
+
+def _adaptive_parameters(
+    capture: cv2.VideoCapture,
+    *,
+    duration: float,
+    fps: float,
+    base_sensitivity: int,
+) -> tuple[float, int]:
+    if duration <= 0:
+        return 0.75, base_sensitivity
+
+    if duration <= 180:
+        interval = 0.35
+    elif duration <= 900:
+        interval = 0.5
+    elif duration <= 2400:
+        interval = 0.75
+    else:
+        interval = 1.0
+
+    if fps >= 50:
+        interval = min(1.0, interval * 1.25)
+    elif 20 <= fps <= 30:
+        interval = max(0.35, interval * 0.9)
+
+    motion_score = _estimate_motion_score(capture, duration=duration)
+    sensitivity = base_sensitivity
+    if motion_score >= 0.32:
+        sensitivity -= 6
+        interval = min(1.0, interval * 1.2)
+    elif motion_score <= 0.12:
+        sensitivity += 5
+        interval = max(0.35, interval * 0.85)
+
+    return round(interval, 2), min(48, max(8, sensitivity))
+
+
+def _estimate_motion_score(capture: cv2.VideoCapture, *, duration: float) -> float:
+    probe_points = min(18, max(4, int(duration // 60) + 4))
+    previous_signature: np.ndarray | None = None
+    distances: list[float] = []
+
+    for index in range(probe_points):
+        time_seconds = (duration * index) / max(1, probe_points - 1)
+        frame = _read_frame_at(capture, min(time_seconds, max(duration - 0.05, 0)))
+        if frame is None:
+            continue
+        signature = _frame_signature(frame)
+        if previous_signature is not None:
+            distances.append(_signature_distance(previous_signature, signature))
+        previous_signature = signature
+
+    capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
+    if not distances:
+        return 0
+    return float(np.median(np.array(distances, dtype=np.float32)))
 
 
 def _probe_duration_by_seek(capture: cv2.VideoCapture) -> float:

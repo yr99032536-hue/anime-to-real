@@ -2,6 +2,7 @@ import "./styles.css";
 
 const state = {
   apiBase: "http://127.0.0.1:8008",
+  analysisMode: "adaptive",
   sourceFile: null,
   videoUrl: null,
   duration: 0,
@@ -43,10 +44,10 @@ document.querySelector("#app").innerHTML = `
             감지 민감도
             <input id="thresholdInput" type="range" min="8" max="48" value="22" />
           </label>
-          <label>
-            샘플 간격
-            <input id="sampleInput" type="range" min="1" max="5" value="2" />
-          </label>
+          <div class="mode-control" aria-label="장면 추출 방식">
+            <button class="mode-btn" type="button" data-mode="fps24">24fps 기준</button>
+            <button class="mode-btn active" type="button" data-mode="adaptive">적응형 자동</button>
+          </div>
         </div>
         <button id="extractBtn" class="primary" disabled>장면 프레임 추출</button>
       </section>
@@ -360,7 +361,7 @@ async function extractSceneFrames() {
   const formData = new FormData();
   formData.append("video", state.sourceFile);
   formData.append("sensitivity", $("#thresholdInput").value);
-  formData.append("sample_interval", $("#sampleInput").value);
+  formData.append("analysis_mode", state.analysisMode);
 
   try {
     const response = await fetch(`${state.apiBase}/api/scenes/extract`, {
@@ -383,7 +384,7 @@ async function extractSceneFrames() {
     }));
     state.selectedFrameId = state.frames[0]?.id ?? null;
     $("#videoMeta").textContent =
-      `${formatTime(payload.duration)} · ${payload.width}x${payload.height} · ${state.frames.length} scenes`;
+      `${formatTime(payload.duration)} · ${payload.analysisMode} · ${payload.sampleInterval}s · ${state.frames.length} scenes`;
     renderFrames();
     if (state.selectedFrameId) selectFrame(state.selectedFrameId);
   } catch (error) {
@@ -421,6 +422,15 @@ video.addEventListener("timeupdate", () => {
 });
 
 $("#extractBtn").addEventListener("click", extractSceneFrames);
+
+document.querySelectorAll(".mode-btn").forEach((button) => {
+  button.addEventListener("click", () => {
+    state.analysisMode = button.dataset.mode;
+    document.querySelectorAll(".mode-btn").forEach((item) => {
+      item.classList.toggle("active", item === button);
+    });
+  });
+});
 
 $("#providerForm").addEventListener("submit", (event) => {
   event.preventDefault();
