@@ -284,6 +284,43 @@ small {
   margin-top: 8px;
 }
 
+.extract-button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.extract-button:disabled {
+  opacity: 1;
+}
+
+.extract-button > span:not(.extract-progress-fill) {
+  position: relative;
+  z-index: 1;
+}
+
+.extract-progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--progress);
+  background: var(--brand-green);
+  transition: width 160ms ease;
+}
+
+.extract-button:not(:disabled) .extract-progress-fill {
+  opacity: 0;
+}
+
+#extractPercent {
+  min-width: 34px;
+  text-align: right;
+  font-family: "Geist Mono", "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
 label {
   display: grid;
   gap: 7px;
@@ -498,6 +535,38 @@ video {
   padding: 12px;
 }
 
+.timeline-title-tools,
+.timeline-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.timeline-tools {
+  border: 1px solid var(--hairline);
+  border-radius: var(--rounded-full);
+  background: var(--surface);
+  padding: 3px;
+}
+
+.timeline-tools button {
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--rounded-full);
+  background: transparent;
+  color: var(--charcoal);
+  font-family: "Geist Mono", "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#zoomResetBtn {
+  min-width: 46px;
+}
+
 .timeline {
   position: relative;
   height: 94px;
@@ -510,8 +579,14 @@ video {
       var(--surface-soft) 76px,
       var(--hairline-soft) 77px,
       var(--hairline-soft) 78px
-    );
+  );
   overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+
+.timeline:active {
+  cursor: grabbing;
 }
 
 .clip {

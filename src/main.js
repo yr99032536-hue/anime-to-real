@@ -15,6 +15,9 @@ const state = {
   ],
   characters: [],
   queue: [],
+  timelineZoom: 1,
+  timelineStart: 0,
+  timelineDrag: null,
 };
 
 document.querySelector("#app").innerHTML = `
@@ -49,7 +52,11 @@ document.querySelector("#app").innerHTML = `
             <button class="mode-btn active" type="button" data-mode="adaptive">적응형 자동</button>
           </div>
         </div>
-        <button id="extractBtn" class="primary" disabled>장면 프레임 추출</button>
+        <button id="extractBtn" class="primary extract-button" disabled style="--progress:0%">
+          <span class="extract-progress-fill"></span>
+          <span id="extractLabel">장면 프레임 추출</span>
+          <span id="extractPercent"></span>
+        </button>
       </section>
 
       <section class="panel">
@@ -119,7 +126,14 @@ document.querySelector("#app").innerHTML = `
       <section class="timeline-panel">
         <div class="panel-title">
           <span>타임라인</span>
-          <small id="sceneCount">0 scenes</small>
+          <div class="timeline-title-tools">
+            <small id="sceneCount">0 scenes</small>
+            <div class="timeline-tools">
+              <button id="zoomOutBtn" type="button" aria-label="타임라인 축소">−</button>
+              <button id="zoomResetBtn" type="button" aria-label="타임라인 배율 초기화">100%</button>
+              <button id="zoomInBtn" type="button" aria-label="타임라인 확대">+</button>
+            </div>
+          </div>
         </div>
         <div id="timeline" class="timeline">
           <div id="playhead" class="playhead"></div>
@@ -170,6 +184,10 @@ const ctx = canvas.getContext("2d", { willReadFrequently: true });
 const framesEl = $("#frames");
 const timelineEl = $("#timeline");
 const playheadEl = $("#playhead");
+const extractBtn = $("#extractBtn");
+const extractLabel = $("#extractLabel");
+const extractPercent = $("#extractPercent");
+const zoomResetBtn = $("#zoomResetBtn");
 
 function formatTime(seconds) {
   if (!Number.isFinite(seconds)) return "--:--";
@@ -180,6 +198,27 @@ function formatTime(seconds) {
 
 function apiUrl(path) {
   return new URL(path, state.apiBase).toString();
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function setExtractionProgress(percent, label) {
+  const rounded = Math.round(clamp(percent, 0, 100));
+  extractBtn.style.setProperty("--progress", `${rounded}%`);
+  extractLabel.textContent = label;
+  extractPercent.textContent = rounded > 0 && rounded < 100 ? `${rounded}%` : "";
+}
+
+function resetExtractionProgress() {
+  extractBtn.style.setProperty("--progress", "0%");
+  extractLabel.textContent = "장면 프레임 추출";
+  extractPercent.textContent = "";
 }
 
 function renderProviders() {
@@ -259,12 +298,13 @@ function renderFrames() {
     const clip = document.createElement("button");
     clip.className = `clip ${frame.id === state.selectedFrameId ? "active" : ""}`;
     clip.dataset.id = frame.id;
-    clip.style.left = `${start}%`;
-    clip.style.width = `${Math.max(end - start, 2)}%`;
+    clip.dataset.start = String(start);
+    clip.dataset.end = String(end);
     clip.title = `${frame.label} ${formatTime(frame.time)}`;
     clip.addEventListener("click", () => selectFrame(frame.id));
     timelineEl.appendChild(clip);
   });
+  updateTimelineView();
 }
 
 function renderCharacters() {
@@ -354,8 +394,8 @@ async function captureFrame(time, index) {
 
 async function extractSceneFrames() {
   if (!state.sourceFile) return;
-  $("#extractBtn").disabled = true;
-  $("#extractBtn").textContent = "OpenCV 분석 중...";
+  extractBtn.disabled = true;
+  setExtractionProgress(1, "업로드 준비 중...");
   $("#videoMeta").textContent = "백엔드 업로드 중...";
 
   const formData = new FormData();
@@ -364,36 +404,79 @@ async function extractSceneFrames() {
   formData.append("analysis_mode", state.analysisMode);
 
   try {
-    const response = await fetch(`${state.apiBase}/api/scenes/extract`, {
-      method: "POST",
-      body: formData,
-    });
-
-    const payload = await response.json();
-    if (!response.ok) {
-      throw new Error(payload.detail || "장면 추출에 실패했습니다.");
-    }
-
-    state.duration = payload.duration || state.duration;
-    state.frames = payload.scenes.map((scene) => ({
-      id: scene.id,
-      label: scene.label,
-      time: scene.time,
-      imageUrl: apiUrl(scene.imageUrl),
-      score: scene.score,
-    }));
-    state.selectedFrameId = state.frames[0]?.id ?? null;
-    $("#videoMeta").textContent =
-      `${formatTime(payload.duration)} · ${payload.analysisMode} · ${payload.sampleInterval}s · ${state.frames.length} scenes`;
-    renderFrames();
-    if (state.selectedFrameId) selectFrame(state.selectedFrameId);
+    const job = await createExtractionJob(formData);
+    const completedJob = await pollExtractionJob(job.jobId);
+    applyExtractionResult(completedJob.result);
   } catch (error) {
     console.error(error);
     $("#videoMeta").textContent = error.message;
   } finally {
-    $("#extractBtn").disabled = false;
-    $("#extractBtn").textContent = "장면 프레임 추출";
+    extractBtn.disabled = false;
+    setExtractionProgress(100, "완료");
+    window.setTimeout(resetExtractionProgress, 900);
   }
+}
+
+function createExtractionJob(formData) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", `${state.apiBase}/api/scenes/extract`);
+    request.upload.onprogress = (event) => {
+      if (!event.lengthComputable) return;
+      const uploadProgress = (event.loaded / event.total) * 10;
+      setExtractionProgress(uploadProgress, "영상 업로드 중...");
+    };
+    request.onload = () => {
+      try {
+        const payload = JSON.parse(request.responseText);
+        if (request.status < 200 || request.status >= 300) {
+          reject(new Error(payload.detail || "장면 추출 작업 생성에 실패했습니다."));
+          return;
+        }
+        setExtractionProgress(payload.progress || 10, payload.message || "분석 시작");
+        resolve(payload);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    request.onerror = () => reject(new Error("백엔드 서버에 연결하지 못했습니다."));
+    request.send(formData);
+  });
+}
+
+async function pollExtractionJob(jobId) {
+  for (;;) {
+    await sleep(450);
+    const response = await fetch(`${state.apiBase}/api/scenes/jobs/${jobId}`);
+    const job = await response.json();
+    if (!response.ok) {
+      throw new Error(job.detail || "장면 추출 진행률을 확인하지 못했습니다.");
+    }
+    setExtractionProgress(job.progress || 0, job.message || "분석 중...");
+    if (job.status === "completed") return job;
+    if (job.status === "failed") {
+      throw new Error(job.message || job.error || "장면 추출에 실패했습니다.");
+    }
+  }
+}
+
+function applyExtractionResult(payload) {
+  if (!payload) throw new Error("장면 추출 결과가 비어 있습니다.");
+  state.duration = payload.duration || state.duration;
+  state.timelineZoom = 1;
+  state.timelineStart = 0;
+  state.frames = payload.scenes.map((scene) => ({
+    id: scene.id,
+    label: scene.label,
+    time: scene.time,
+    imageUrl: apiUrl(scene.imageUrl),
+    score: scene.score,
+  }));
+  state.selectedFrameId = state.frames[0]?.id ?? null;
+  $("#videoMeta").textContent =
+    `${formatTime(payload.duration)} · ${payload.analysisMode} · ${payload.sampleInterval}s · ${state.frames.length} scenes`;
+  renderFrames();
+  if (state.selectedFrameId) selectFrame(state.selectedFrameId);
 }
 
 videoInput.addEventListener("change", () => {
@@ -417,8 +500,7 @@ video.addEventListener("loadedmetadata", () => {
 });
 
 video.addEventListener("timeupdate", () => {
-  const left = state.duration ? (video.currentTime / state.duration) * 100 : 0;
-  playheadEl.style.left = `${left}%`;
+  updateTimelineView();
 });
 
 $("#extractBtn").addEventListener("click", extractSceneFrames);
@@ -458,11 +540,124 @@ characterInput.addEventListener("change", () => {
 });
 
 timelineEl.addEventListener("click", (event) => {
-  if (event.target.classList.contains("clip")) return;
+  if (event.target.classList.contains("clip") || state.timelineDrag?.moved) return;
   const rect = timelineEl.getBoundingClientRect();
-  const ratio = (event.clientX - rect.left) / rect.width;
+  const ratio = timelinePointToRatio(event.clientX, rect);
   video.currentTime = Math.max(0, Math.min(state.duration * ratio, state.duration || 0));
 });
+
+timelineEl.addEventListener("wheel", (event) => {
+  event.preventDefault();
+  const rect = timelineEl.getBoundingClientRect();
+  if (event.shiftKey) {
+    panTimeline((event.deltaY / rect.width) * (100 / state.timelineZoom));
+    return;
+  }
+  const pointer = clamp((event.clientX - rect.left) / rect.width, 0, 1);
+  zoomTimeline(event.deltaY < 0 ? 1.18 : 1 / 1.18, pointer);
+});
+
+timelineEl.addEventListener("pointerdown", (event) => {
+  timelineEl.setPointerCapture(event.pointerId);
+  state.timelineDrag = {
+    x: event.clientX,
+    start: state.timelineStart,
+    moved: false,
+  };
+});
+
+timelineEl.addEventListener("pointermove", (event) => {
+  if (!state.timelineDrag) return;
+  const rect = timelineEl.getBoundingClientRect();
+  const delta = ((state.timelineDrag.x - event.clientX) / rect.width) * (100 / state.timelineZoom);
+  if (Math.abs(event.clientX - state.timelineDrag.x) > 3) {
+    state.timelineDrag.moved = true;
+  }
+  setTimelineStart(state.timelineDrag.start + delta);
+});
+
+timelineEl.addEventListener("pointerup", () => {
+  window.setTimeout(() => {
+    state.timelineDrag = null;
+  }, 0);
+});
+
+timelineEl.addEventListener("pointercancel", () => {
+  state.timelineDrag = null;
+});
+
+$("#zoomInBtn").addEventListener("click", () => zoomTimeline(1.25, 0.5));
+$("#zoomOutBtn").addEventListener("click", () => zoomTimeline(1 / 1.25, 0.5));
+zoomResetBtn.addEventListener("click", () => {
+  state.timelineZoom = 1;
+  state.timelineStart = 0;
+  updateTimelineView();
+});
+
+document.addEventListener("keydown", (event) => {
+  const target = event.target;
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
+    return;
+  }
+  if (event.key === "=" || event.key === "+") {
+    event.preventDefault();
+    zoomTimeline(1.25, 0.5);
+  } else if (event.key === "-") {
+    event.preventDefault();
+    zoomTimeline(1 / 1.25, 0.5);
+  } else if (event.key === "0") {
+    event.preventDefault();
+    state.timelineZoom = 1;
+    state.timelineStart = 0;
+    updateTimelineView();
+  } else if (event.key === "ArrowLeft") {
+    event.preventDefault();
+    panTimeline(-4 / state.timelineZoom);
+  } else if (event.key === "ArrowRight") {
+    event.preventDefault();
+    panTimeline(4 / state.timelineZoom);
+  }
+});
+
+function timelinePointToRatio(clientX, rect = timelineEl.getBoundingClientRect()) {
+  const pointer = clamp((clientX - rect.left) / rect.width, 0, 1);
+  return clamp((state.timelineStart + pointer * (100 / state.timelineZoom)) / 100, 0, 1);
+}
+
+function zoomTimeline(multiplier, anchor) {
+  const oldZoom = state.timelineZoom;
+  const oldVisible = 100 / oldZoom;
+  const anchorBase = state.timelineStart + oldVisible * anchor;
+  const nextZoom = clamp(oldZoom * multiplier, 1, 12);
+  const nextVisible = 100 / nextZoom;
+  state.timelineZoom = nextZoom;
+  setTimelineStart(anchorBase - nextVisible * anchor);
+}
+
+function panTimeline(delta) {
+  setTimelineStart(state.timelineStart + delta);
+}
+
+function setTimelineStart(value) {
+  const maxStart = Math.max(0, 100 - 100 / state.timelineZoom);
+  state.timelineStart = clamp(value, 0, maxStart);
+  updateTimelineView();
+}
+
+function updateTimelineView() {
+  const visiblePercent = 100 / state.timelineZoom;
+  const maxStart = Math.max(0, 100 - visiblePercent);
+  state.timelineStart = clamp(state.timelineStart, 0, maxStart);
+  document.querySelectorAll(".clip").forEach((clip) => {
+    const start = Number(clip.dataset.start || 0);
+    const end = Number(clip.dataset.end || 0);
+    clip.style.left = `${(start - state.timelineStart) * state.timelineZoom}%`;
+    clip.style.width = `${Math.max((end - start) * state.timelineZoom, 1.2)}%`;
+  });
+  const playheadBase = state.duration ? (video.currentTime / state.duration) * 100 : state.timelineStart;
+  playheadEl.style.left = `${(playheadBase - state.timelineStart) * state.timelineZoom}%`;
+  zoomResetBtn.textContent = `${Math.round(state.timelineZoom * 100)}%`;
+}
 
 $("#renderBtn").addEventListener("click", () => {
   if (!state.frames.length) return;

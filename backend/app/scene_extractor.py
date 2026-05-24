@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import cv2
 import numpy as np
@@ -33,8 +33,10 @@ def extract_scene_frames(
     sensitivity: int = 28,
     analysis_mode: str = "adaptive",
     max_frames: int = 120,
+    progress_callback: Callable[[int, str], None] | None = None,
 ) -> dict[str, Any]:
     output_dir.mkdir(parents=True, exist_ok=True)
+    _notify(progress_callback, 12, "영상 메타데이터 읽는 중")
 
     capture = cv2.VideoCapture(str(video_path))
     if not capture.isOpened():
@@ -49,6 +51,7 @@ def extract_scene_frames(
 
         width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
         height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        _notify(progress_callback, 18, "분석 설정 계산 중")
         settings = _resolve_analysis_settings(
             capture,
             duration=duration,
@@ -61,6 +64,7 @@ def extract_scene_frames(
         previous_signature: np.ndarray | None = None
         last_cut_time = -999.0
         sample_count = max(1, int(duration / settings.sample_interval) + 1) if duration else 1
+        _notify(progress_callback, 24, "OpenCV 장면 변화 분석 중")
 
         for sample_index in range(sample_count):
             time_seconds = sample_index * settings.sample_interval
@@ -92,6 +96,10 @@ def extract_scene_frames(
             if len(frames) >= max_frames:
                 break
 
+            if sample_index % 3 == 0 or sample_index == sample_count - 1:
+                progress = 24 + int((sample_index + 1) / sample_count * 66)
+                _notify(progress_callback, min(progress, 90), "OpenCV 장면 변화 분석 중")
+
         if not frames:
             capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
             ok, frame = capture.read()
@@ -99,6 +107,8 @@ def extract_scene_frames(
                 frames.append(
                     _write_scene_frame(frame, output_dir, index=0, time_seconds=0, score=0)
                 )
+
+        _notify(progress_callback, 96, "프레임 목록 정리 중")
 
         return {
             "duration": duration,
@@ -124,6 +134,15 @@ def extract_scene_frames(
         }
     finally:
         capture.release()
+
+
+def _notify(
+    progress_callback: Callable[[int, str], None] | None,
+    progress: int,
+    message: str,
+) -> None:
+    if progress_callback:
+        progress_callback(progress, message)
 
 
 def _resolve_analysis_settings(
