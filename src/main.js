@@ -100,7 +100,7 @@ document.querySelector("#app").innerHTML = `
           <canvas id="hiddenCanvas" aria-hidden="true"></canvas>
           <div id="emptyMonitor" class="empty-monitor">
             <strong>영상을 넣으면 여기서 컷을 분석합니다</strong>
-            <span>브라우저에서 프레임을 샘플링해 장면 전환 후보를 먼저 잡습니다.</span>
+            <span>로컬 서버에서 영상을 분석해 장면 전환 후보를 추출합니다.</span>
           </div>
         </div>
 
