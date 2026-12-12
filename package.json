@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1 --port 5178",
-    "api": ".venv\\Scripts\\python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8008 --reload",
+    "dev": "vite --host 127.0.0.1 --port 5178 --strictPort",
+    "api": "node scripts/start-api.mjs",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4178"
   },
