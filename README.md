@@ -1,9 +1,9 @@
 <h1 align="center">Any2Real Studio</h1>
 <p align="center"><strong>Vite · FastAPI · OpenCV</strong></p>
 
-긴 영상을 모두 재생하지 않고 장면이 바뀌는 지점을 훑어볼 수 있는 로컬 웹 도구입니다. 영상을 올리고 분석 방식을 선택하면 장면별 대표 프레임을 검토할 수 있습니다.
+브라우저에서 영상을 선택하면 OpenCV가 장면 전환 지점을 찾아 대표 프레임과 미리보기를 저장합니다. 분석은 로컬에서 실행되며, 작업 ID로 진행률과 결과를 조회할 수 있습니다.
 
-## 영상 한 편을 처리하는 과정
+## 장면 추출 과정
 
 ```mermaid
 flowchart TD
@@ -18,13 +18,13 @@ flowchart TD
   P -.-> UI2
 ```
 
-| 궁금한 점 | 코드에서 볼 곳 |
+| 기능 | 구현 |
 |---|---|
-| 업로드와 진행률은 어떻게 표시하나요? | [화면과 API 호출](src/main.js) |
-| 영상과 작업 상태는 어디에서 관리하나요? | [작업 생성·조회 API](backend/app/main.py) |
-| 장면 전환을 어떻게 찾나요? | [프레임 샘플링과 비교](backend/app/scene_extractor.py) |
+| 영상 업로드 및 진행률 표시 | [화면과 API 호출](src/main.js) |
+| 작업 생성 및 상태 관리 | [작업 생성·조회 API](backend/app/main.py) |
+| 장면 전환 검출 | [프레임 샘플링과 비교](backend/app/scene_extractor.py) |
 
-현재 구현 범위는 장면 추출과 작업 상태 조회입니다. 외부 모델을 이용한 이미지·영상 생성과 최종 편집은 [확장 설계](docs/ARCHITECTURE.md)에 정리했습니다.
+외부 모델을 이용한 이미지·영상 생성과 최종 편집 계획은 [확장 설계](docs/ARCHITECTURE.md)에 정리했습니다.
 
 ## 설치
 
